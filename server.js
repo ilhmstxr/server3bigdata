@@ -5,6 +5,7 @@ require('dotenv').config();
 const Fastify = require('fastify');
 const apiRoutes = require('./routes/api');
 const { assertConnection } = require('./config/database');
+const { createBmkgIngestor } = require('./services/bmkgIngestor');
 
 /**
  * server.js — Entry point (Bootstrap Fastify)
@@ -30,6 +31,18 @@ const start = async () => {
         const host = process.env.HOST || '0.0.0.0';
         await app.listen({ port, host });
         app.log.info(`[NEXUS] Fastify API Gateway running on http://${host}:${port}`);
+
+        // ---- Modul BMKG Ingestion & n8n Trigger -----------------------------
+        // Aktifkan setelah server listen agar log poller terurut rapi.
+        // Set BMKG_POLL_ENABLED=0 di .env untuk mematikan (dev/test).
+        if (process.env.BMKG_POLL_ENABLED !== '0') {
+            const bmkg = createBmkgIngestor(app);
+            bmkg.start();
+            // Clean shutdown: hentikan timer ketika Fastify ditutup.
+            app.addHook('onClose', async () => bmkg.stop());
+        } else {
+            app.log.warn('[BMKG] Poller dimatikan (BMKG_POLL_ENABLED=0).');
+        }
     } catch (err) {
         app.log.error(err);
         process.exit(1);

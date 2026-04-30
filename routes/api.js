@@ -5,6 +5,11 @@ const {
   fetchLatestMetrics,
 } = require('../controllers/sensorLog');
 const { logAiMitigation } = require('../controllers/mitigationLog');
+const {
+  buildOverviewHandler,
+  thermalTrend,
+  auditTrail,
+} = require('../controllers/dashboard');
 
 /**
  * routes/api.js
@@ -72,6 +77,14 @@ async function apiRoutes(fastify, _opts) {
     },
     handler: logAiMitigation,
   });
+
+  // D. Dashboard read-only endpoints (dipakai oleh React UI).
+  //    `getIngestor` di-decorate di server.js agar handler bisa membaca
+  //    state in-memory BMKG terbaru (tanpa polling ulang ke BMKG).
+  const getIngestor = () => fastify.bmkgIngestor || null;
+  fastify.get('/api/dashboard/overview', buildOverviewHandler(getIngestor));
+  fastify.get('/api/dashboard/thermal-trend', thermalTrend);
+  fastify.get('/api/dashboard/audit', auditTrail);
 
   // Health probe
   fastify.get('/health', async () => ({ status: 'ok', service: 'datacenter-api' }));

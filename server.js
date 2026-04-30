@@ -21,6 +21,26 @@ const app = Fastify({
     trustProxy: true,
 });
 
+// ---- CORS ringan (tanpa dependency tambahan) -------------------------------
+// Memungkinkan React dev server (Vite, default :5173) memanggil API ini.
+// Jika butuh kontrol lebih ketat di produksi, ganti dengan @fastify/cors.
+const CORS_ALLOW_ORIGIN = process.env.CORS_ALLOW_ORIGIN || '*';
+app.addHook('onSend', async (request, reply, payload) => {
+    reply.header('Access-Control-Allow-Origin', CORS_ALLOW_ORIGIN);
+    reply.header('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    reply.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    return payload;
+});
+app.options('/*', async (_req, reply) => reply.code(204).send());
+
+// ---- BMKG Ingestor (instansiasi awal, start setelah listen) ----------------
+// Ingestor dibuat lebih dulu lalu di-decorate ke instance Fastify agar
+// dashboard handler dapat membaca state in-memory (gempa terbaru) via
+// `fastify.bmkgIngestor` saat routes diregister.
+const bmkgIngestor =
+    process.env.BMKG_POLL_ENABLED !== '0' ? createBmkgIngestor(app) : null;
+app.decorate('bmkgIngestor', bmkgIngestor);
+
 // Pemetaan URL -> Controller di-handle oleh modul routes/api.js
 app.register(apiRoutes);
 
@@ -32,14 +52,10 @@ const start = async () => {
         await app.listen({ port, host });
         app.log.info(`[NEXUS] Fastify API Gateway running on http://${host}:${port}`);
 
-        // ---- Modul BMKG Ingestion & n8n Trigger -----------------------------
-        // Aktifkan setelah server listen agar log poller terurut rapi.
-        // Set BMKG_POLL_ENABLED=0 di .env untuk mematikan (dev/test).
-        if (process.env.BMKG_POLL_ENABLED !== '0') {
-            const bmkg = createBmkgIngestor(app);
-            bmkg.start();
-            // Clean shutdown: hentikan timer ketika Fastify ditutup.
-            app.addHook('onClose', async () => bmkg.stop());
+        // ---- Aktifkan polling BMKG (setelah listen agar log rapi) -----------
+        if (bmkgIngestor) {
+            bmkgIngestor.start();
+            app.addHook('onClose', async () => bmkgIngestor.stop());
         } else {
             app.log.warn('[BMKG] Poller dimatikan (BMKG_POLL_ENABLED=0).');
         }

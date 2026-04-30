@@ -40,6 +40,9 @@ function createBmkgIngestor(app, opts = {}) {
 
   // State deduplikasi in-memory (transient, tidak ke DB).
   let lastQuakeId = '';
+  // Cache objek gempa BMKG terbaru agar bisa dibaca oleh dashboard handler.
+  let lastGempa = null;
+  let lastFetchedAt = null;
 
   // Handle timer agar bisa dibersihkan saat shutdown.
   let initialTimer = null;
@@ -69,6 +72,10 @@ function createBmkgIngestor(app, opts = {}) {
         app.log.warn('[BMKG] Struktur respons tidak valid, abaikan siklus ini.');
         return;
       }
+
+      // Selalu segarkan cache walau gempa-nya sama (untuk timestamp fetch).
+      lastGempa = gempa;
+      lastFetchedAt = new Date().toISOString();
 
       // 1) String identitas unik per gempa
       const currentQuakeId = `${gempa.Tanggal}_${gempa.Jam}`;
@@ -149,7 +156,58 @@ function createBmkgIngestor(app, opts = {}) {
     app.log.info('[BMKG] Poller dihentikan.');
   }
 
-  return { check, start, stop, getLastQuakeId: () => lastQuakeId };
+  return {
+    check,
+    start,
+    stop,
+    getLastQuakeId: () => lastQuakeId,
+    getLastGempa: () => lastGempa,
+    getLastFetchedAt: () => lastFetchedAt,
+  };
 }
 
-module.exports = { createBmkgIngestor };
+/**
+ * Haversine: hitung jarak (km) antara dua titik koordinat (lat/lon dalam derajat).
+ * Dipakai dashboard untuk menghitung jarak episentrum gempa ke datacenter.
+ */
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const toRad = (d) => (d * Math.PI) / 180;
+  const R = 6371; // radius bumi (km)
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+/**
+ * Parse koordinat gempa BMKG. Field "Coordinates" biasanya berupa "lat,lon"
+ * tapi bisa juga "Lintang"/"Bujur" terpisah ("8.54 LS", "110.12 BT").
+ */
+function parseGempaCoords(gempa) {
+  if (!gempa) return null;
+  if (typeof gempa.Coordinates === 'string' && gempa.Coordinates.includes(',')) {
+    const [latStr, lonStr] = gempa.Coordinates.split(',').map((s) => s.trim());
+    const lat = Number(latStr);
+    const lon = Number(lonStr);
+    if (!Number.isNaN(lat) && !Number.isNaN(lon)) return { lat, lon };
+  }
+  // Fallback: parse "8.54 LS" / "110.12 BT".
+  const parseAxis = (raw, posChar, negChar) => {
+    if (typeof raw !== 'string') return NaN;
+    const m = raw.match(/([\d.]+)/);
+    if (!m) return NaN;
+    const v = Number(m[1]);
+    if (raw.toUpperCase().includes(negChar)) return -v;
+    if (raw.toUpperCase().includes(posChar)) return v;
+    return v;
+  };
+  const lat = parseAxis(gempa.Lintang, 'LU', 'LS');
+  const lon = parseAxis(gempa.Bujur, 'BT', 'BB');
+  if (Number.isNaN(lat) || Number.isNaN(lon)) return null;
+  return { lat, lon };
+}
+
+module.exports = { createBmkgIngestor, haversineKm, parseGempaCoords };

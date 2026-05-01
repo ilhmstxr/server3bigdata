@@ -41,6 +41,11 @@ const bmkgIngestor =
     process.env.BMKG_POLL_ENABLED !== '0' ? createBmkgIngestor(app) : null;
 app.decorate('bmkgIngestor', bmkgIngestor);
 
+// Daftarkan onClose hook SEBELUM listen (Fastify melarang addHook setelah listen).
+if (bmkgIngestor) {
+    app.addHook('onClose', async () => bmkgIngestor.stop());
+}
+
 // Pemetaan URL -> Controller di-handle oleh modul routes/api.js
 app.register(apiRoutes);
 
@@ -55,7 +60,6 @@ const start = async () => {
         // ---- Aktifkan polling BMKG (setelah listen agar log rapi) -----------
         if (bmkgIngestor) {
             bmkgIngestor.start();
-            app.addHook('onClose', async () => bmkgIngestor.stop());
         } else {
             app.log.warn('[BMKG] Poller dimatikan (BMKG_POLL_ENABLED=0).');
         }

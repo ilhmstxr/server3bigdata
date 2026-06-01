@@ -1,6 +1,7 @@
 'use strict';
 
 const { pool } = require('../config/database');
+const { sendWebhookJson } = require('../utils/webhookResponse');
 
 const ALLOWED_STATUS = new Set(['Aman', 'Waspada', 'Kritis']);
 
@@ -57,18 +58,20 @@ async function logAiMitigation(request, reply) {
 
     const [result] = await pool.execute(query, params);
 
-    return reply.code(201).send({
-      status: 'success',
-      message: 'AI mitigation decision logged.',
-      insert_id: result.insertId,
-    });
+    return sendWebhookJson(reply, {
+      message: 'AI mitigation decision logged successfully',
+      data: {
+        insert_id: result.insertId,
+        logged_at: new Date().toISOString()
+      }
+    }, 201);
   } catch (error) {
     request.log.error({ err: error }, 'logAiMitigation failed');
     const code = error.statusCode || 500;
-    return reply.code(code).send({
-      status: 'error',
-      message: code === 500 ? 'Audit trail failure.' : error.message,
-    });
+
+    return sendWebhookJson(reply, {
+      message: code === 500 ? 'Audit trail failure' : error.message
+    }, code);
   }
 }
 

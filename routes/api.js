@@ -10,6 +10,7 @@ const {
   thermalTrend,
   auditTrail,
 } = require('../controllers/dashboard');
+const { createWebhookAuthMiddleware } = require('../middleware/webhookAuth');
 
 /**
  * routes/api.js
@@ -19,6 +20,12 @@ const {
  * payload tidak sesuai kontrak DTO.
  */
 async function apiRoutes(fastify, _opts) {
+  // Create webhook auth middleware instance
+  const webhookAuth = createWebhookAuthMiddleware({
+    headerName: 'x-webhook-token',
+    secretEnvVar: 'WEBHOOK_SECRET'
+  });
+
   // A. Ingestion dari ESP32
   fastify.post('/api/sensor/ingest', {
     schema: {
@@ -60,8 +67,9 @@ async function apiRoutes(fastify, _opts) {
   // B. Fetch latest untuk n8n
   fastify.get('/api/sensor/latest', fetchLatestMetrics);
 
-  // C. Audit trail keputusan AI
+  // C. Audit trail keputusan AI (PROTECTED - webhook auth required)
   fastify.post('/api/mitigasi/log', {
+    preHandler: webhookAuth,
     schema: {
       body: {
         type: 'object',
